@@ -6,5 +6,5 @@ name = "cargo-depgraph"
 repo = "https://codeberg.org/jplatte/cargo-depgraph"
 
 [[source]]
-tag = "v1.6.0"
-commit = "1e5f6142637230e8128f559b23daf43e1d407c07"
+tag = "refs/pull/20/head"
+commit = "a66ac0aa6741aaf58424161dbb5e6117c026872e"
