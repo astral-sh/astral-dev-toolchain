@@ -183,6 +183,11 @@ RUN tar xzf openssl-src-300.6.1+3.6.3.crate -C /opt/patched-crates \
 
 FROM ${BOOTSTRAP_IMAGE} AS zygote
 
+# https://github.com/rust-lang/rust/pull/165971 (Rust 1.102)
+ENV ASTRAL_WINDOWS_RUST=nightly-2026-11-29
+RUN rustup toolchain install "$ASTRAL_WINDOWS_RUST" --profile minimal --no-self-update \
+    --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
+
 ARG TARGETARCH
 
 # Keep uv in sync with the workspace even when the bootstrap image predates it.

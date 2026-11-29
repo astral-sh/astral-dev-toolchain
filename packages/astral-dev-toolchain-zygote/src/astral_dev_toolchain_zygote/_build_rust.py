@@ -161,6 +161,10 @@ class RustBuilder:
                 )
             else:
                 target_env = env.copy()
+                if target.endswith("-windows-msvc") and (
+                    rust := target_env.get("ASTRAL_WINDOWS_RUST")
+                ):
+                    target_env["RUSTUP_TOOLCHAIN"] = rust
 
                 # Record '.' as the compilation directory to keep the temporary
                 # build path out of the debug info for glibc and libunwind.
