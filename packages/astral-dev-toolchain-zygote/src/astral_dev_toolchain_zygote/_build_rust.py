@@ -46,16 +46,21 @@ class RustBuilder:
             command.extend(["--features", ",".join(self.tool.tool.features)])
         command.extend(["--out", self.plan.output_dir])
 
-        # Remap the temporary checkout to /src so paths in debug info and
-        # file!() are reproducible across builds.
-        remap = tomlkit.string(f"--remap-path-prefix={src_dir.resolve()}=/src")
+        env = os.environ | self.tool.tool.env
+        # Generated sources under OUT_DIR can live outside the checkout.
+        # rustc uses the last matching prefix, so checkout paths keep /src.
+        remaps = tomlkit.array()
+        if target_dir := env.get("CARGO_TARGET_DIR"):
+            path = build_dir / target_dir
+            remaps.append(f"--remap-path-prefix={path}=/target")
+        remaps.append(f"--remap-path-prefix={src_dir.resolve()}=/src")
 
         # Cargo combines cfg(all()) flags with the target triple's flags.
         # Both take precedence over build.rustflags.
         # TODO(#142): Use trim-paths once we upgrade to Rust 1.101.
         # Stabilization: https://github.com/rust-lang/cargo/pull/17488
         command.extend(
-            ["--config", f"target.'cfg(all())'.rustflags=[{remap.as_string()}]"]
+            ["--config", f"target.'cfg(all())'.rustflags={remaps.as_string()}"]
         )
 
         if self.plan.dry_run and self.tool.tool.env:
@@ -73,7 +78,7 @@ class RustBuilder:
                     build_dir,
                 )
             else:
-                target_env = os.environ | self.tool.tool.env
+                target_env = env.copy()
 
                 # Record '.' as the compilation directory to keep the temporary
                 # build path out of the debug info for glibc and libunwind.
