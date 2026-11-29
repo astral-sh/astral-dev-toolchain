@@ -162,6 +162,16 @@ RUN tar xzf maturin.crate && tar xzf cyclone.crate \
         --config 'paths=["/tmp/maturin/cargo-cyclonedx-0.5.9"]' \
     && cp target/release/maturin /tmp/maturin-bin
 
+FROM ${BOOTSTRAP_IMAGE} AS patched-crates
+WORKDIR /tmp/crates
+RUN mkdir /opt/patched-crates
+
+# https://github.com/briansmith/ring/pull/2888
+COPY image/patches/ring.patch .
+ADD --checksum=sha256:a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7 https://static.crates.io/crates/ring/ring-0.17.14.crate ring-0.17.14.crate
+RUN tar xzf ring-0.17.14.crate -C /opt/patched-crates \
+    && patch -d /opt/patched-crates/ring-0.17.14 -p1 < ring.patch
+
 FROM ${BOOTSTRAP_IMAGE} AS zygote
 
 ARG TARGETARCH
@@ -186,6 +196,7 @@ RUN --mount=type=cache,id=astral-uv-${TARGETARCH},target=/app/.cache/uv,sharing=
 
 ENV PATH="${HOME}/zygote-workspace/.venv/bin:${PATH}"
 
+COPY --from=patched-crates /opt/patched-crates /app/patched-crates
 COPY --from=maturin /tmp/maturin-bin ${HOME}/zygote-workspace/.venv/bin/maturin
 
 RUN maturin --version \
