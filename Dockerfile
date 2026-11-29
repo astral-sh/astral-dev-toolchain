@@ -148,6 +148,20 @@ RUN cargo --version \
     && cmake --version \
     && command -v llvm-mt
 
+# Backport https://github.com/CycloneDX/cyclonedx-rust-cargo/pull/899
+# until Maturin ships relative SBOM component references.
+FROM ${BOOTSTRAP_IMAGE} AS maturin
+WORKDIR /tmp/maturin
+ADD --checksum=sha256:a43a8ce22bc9ae6a9bfefae5fc0701f4f23ecf4b5238203cd52617d766cc9648 https://static.crates.io/crates/maturin/maturin-1.16.0.crate maturin.crate
+ADD --checksum=sha256:5d162f67705f0f5038759d73bf546a083bf30e8677c2e944b416bca48d9d69a8 https://static.crates.io/crates/cargo-cyclonedx/cargo-cyclonedx-0.5.9.crate cyclone.crate
+COPY image/patches/cargo-cyclonedx.patch .
+RUN tar xzf maturin.crate && tar xzf cyclone.crate \
+    && patch -d cargo-cyclonedx-0.5.9 -p2 < cargo-cyclonedx.patch \
+    && cd maturin-1.16.0 \
+    && cargo build --locked --release --bin maturin \
+        --config 'paths=["/tmp/maturin/cargo-cyclonedx-0.5.9"]' \
+    && cp target/release/maturin /tmp/maturin-bin
+
 FROM ${BOOTSTRAP_IMAGE} AS zygote
 
 ARG TARGETARCH
@@ -171,6 +185,8 @@ RUN --mount=type=cache,id=astral-uv-${TARGETARCH},target=/app/.cache/uv,sharing=
         --no-editable
 
 ENV PATH="${HOME}/zygote-workspace/.venv/bin:${PATH}"
+
+COPY --from=maturin /tmp/maturin-bin ${HOME}/zygote-workspace/.venv/bin/maturin
 
 RUN maturin --version \
     && python-zig version \
