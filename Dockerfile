@@ -172,6 +172,12 @@ ADD --checksum=sha256:a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f6
 RUN tar xzf ring-0.17.14.crate -C /opt/patched-crates \
     && patch -d /opt/patched-crates/ring-0.17.14 -p1 < ring.patch
 
+# https://github.com/alexcrichton/openssl-src-rs/pull/297
+COPY image/patches/openssl-src.patch .
+ADD --checksum=sha256:46eb8fb9fb3b61ce1c0f8a026c4c1a0714d3a9e138e7fbde78753ce2babc3846 https://static.crates.io/crates/openssl-src/openssl-src-300.6.1+3.6.3.crate openssl-src-300.6.1+3.6.3.crate
+RUN tar xzf openssl-src-300.6.1+3.6.3.crate -C /opt/patched-crates \
+    && patch -d /opt/patched-crates/openssl-src-300.6.1+3.6.3 -p1 < openssl-src.patch
+
 FROM ${BOOTSTRAP_IMAGE} AS zygote
 
 ARG TARGETARCH
