@@ -84,6 +84,7 @@ class _CargoPackage:
     manifest: Path
     version: str
     readme: Path
+    lockfile: Path
 
 
 @dataclass
@@ -99,7 +100,7 @@ class RustBuilder:
         return cls(plan=plan, tool=tool, package_name=package_name)
 
     def build(self, src_dir: Path, build_dir: Path) -> None:
-        self._prepare(src_dir, build_dir)
+        lockfile = self._prepare(src_dir, build_dir)
 
         command = [self.plan.maturin_bin, "build", "--release", "--zig"]
         if self.tool.tool.no_default_features:
@@ -107,6 +108,25 @@ class RustBuilder:
         if self.tool.tool.features:
             command.extend(["--features", ",".join(self.tool.tool.features)])
         command.extend(["--out", self.plan.output_dir])
+
+        # Cargo path overrides apply the image's backports to the exact locked
+        # versions, leaving the shared registry and the dependency graph intact.
+        if lockfile.is_file():
+            with lockfile.open("rb") as stream:
+                packages = tomllib.load(stream)["package"]
+            registry = "registry+https://github.com/rust-lang/crates.io-index"
+            locked = {
+                f"{pkg['name']}-{pkg['version']}"
+                for pkg in packages
+                if pkg.get("source") == registry
+            }
+            overrides = [
+                str(path)
+                for path in sorted(Path("/app/patched-crates").glob("*"))
+                if path.name in locked
+            ]
+            if overrides:
+                command.extend(["--config", f"paths={json.dumps(overrides)}"])
 
         env = os.environ | self.tool.tool.env
         # Generated sources under OUT_DIR can live outside the checkout.
@@ -162,7 +182,7 @@ class RustBuilder:
                     env=target_env,
                 )
 
-    def _prepare(self, src_dir: Path, build_dir: Path) -> None:
+    def _prepare(self, src_dir: Path, build_dir: Path) -> Path:
         src_dir = src_dir.resolve()
         if not self.tool.tool.cargo_config:
             _remove_cargo_config(src_dir, src_dir)
@@ -207,6 +227,7 @@ class RustBuilder:
         (build_dir / "pyproject.toml").write_text(
             tomlkit.dumps(pyproject), encoding="utf-8"
         )
+        return package.lockfile
 
     def _cargo_metadata(self, src_dir: Path, manifest: Path) -> dict:
         result = subprocess.run(
@@ -291,5 +312,8 @@ class RustBuilder:
         if not readme_path.is_file():
             raise ValueError(f"package README does not exist: {readme_path}")
         return _CargoPackage(
-            manifest=manifest, version=package["version"], readme=readme_path
+            manifest=manifest,
+            version=package["version"],
+            readme=readme_path,
+            lockfile=Path(metadata["workspace_root"]) / "Cargo.lock",
         )
