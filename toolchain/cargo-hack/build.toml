@@ -6,9 +6,11 @@ name = "cargo-hack"
 repo = "https://github.com/taiki-e/cargo-hack"
 
 [[source]]
-tag = "v0.6.46"
-commit = "a9acf71d3d85185a5f1244146a184c52f7b4caf5"
-first-seen = 2026-11-02T06:40:02.747548Z
+tag = "refs/pull/319/head"
+commit = "0ca8d79bff19f89a25561b272250da2bebb3e745"
+
+[update]
+enabled = false
 
 [[test]]
 name = "help"
