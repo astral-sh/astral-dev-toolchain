@@ -3,11 +3,11 @@ version = 1
 [tool]
 backend = "rust"
 name = "cargo-llvm-cov"
-repo = "https://github.com/taiki-e/cargo-llvm-cov"
+repo = "https://github.com/konsti-openai/cargo-llvm-cov"
 
 [[source]]
-tag = "v0.9.1"
-commit = "0dc905679ae6b4740b186f6e2c2ef1ab78fb76d7"
+tag = "konsti/commit-cargo-lock"
+commit = "206a92c5f3cdcd71305d5cf8cf46e7bd06685943"
 first-seen = 2026-09-08T20:57:03.699997Z
 
 # Call the wheel's binary directly so the test can run without Cargo.
