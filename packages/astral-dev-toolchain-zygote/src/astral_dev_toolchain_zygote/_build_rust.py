@@ -205,6 +205,11 @@ class RustBuilder:
                 # Derive the PE timestamp from the binary's contents.
                 target_command.extend(["--", "-C", "link-arg=/Brepro"])
                 target_command.extend(["-C", "linker=astral-dev-toolchain-link"])
+            elif target.endswith("-apple-darwin"):
+                # LLD supports -oso_prefix for debug maps. Zig's linker
+                # rejects it (https://github.com/ziglang/zig/issues/18145).
+                target_env["RUSTC_WRAPPER"] = "astral-dev-toolchain-macos-rustc"
+                target_command.extend(["--", "-C", "linker=rust-lld"])
             if self.plan.dry_run:
                 logger.info(
                     "[dry-run] would have run: '%s' in '%s'",
