@@ -205,6 +205,10 @@ ENV PATH="${HOME}/zygote-workspace/.venv/bin:${PATH}"
 COPY --from=patched-crates /opt/patched-crates /app/patched-crates
 COPY --from=maturin /tmp/maturin-bin ${HOME}/zygote-workspace/.venv/bin/maturin
 
+# Native build scripts find llvm-lib on PATH. Put the wrapper first so it
+# can give /usr/bin/llvm-lib relative member names for Windows archives.
+RUN ln -s astral-dev-toolchain-lib .venv/bin/llvm-lib
+
 RUN maturin --version \
     && python-zig version \
     && astral-dev-toolchain-zygote --help
