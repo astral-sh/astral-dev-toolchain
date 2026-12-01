@@ -18,6 +18,7 @@ astral-dev-toolchain-core = { workspace = true }
 
 [project.scripts]
 astral-dev-toolchain-zygote = "astral_dev_toolchain_zygote:main"
+astral-dev-toolchain-link = "astral_dev_toolchain_zygote._windows_linker:main"
 astral-dev-toolchain-lib = "astral_dev_toolchain_zygote._windows_archiver:main"
 
 [build-system]
