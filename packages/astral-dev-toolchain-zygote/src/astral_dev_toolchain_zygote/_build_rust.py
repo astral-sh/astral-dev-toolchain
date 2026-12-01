@@ -138,14 +138,18 @@ class RustBuilder:
             if overrides:
                 command.extend(["--config", f"paths={json.dumps(overrides)}"])
 
+        checkout = src_dir.resolve()
         env = self._environment()
-        # Generated sources under OUT_DIR can live outside the checkout.
+        # file!() in a source generated under OUT_DIR can embed the absolute
+        # target path. Maturin runs in build_dir, so relative targets start there.
         # rustc uses the last matching prefix, so checkout paths keep /src.
         remaps = tomlkit.array()
         if target_dir := env.get("CARGO_TARGET_DIR"):
-            path = build_dir / target_dir
-            remaps.append(f"--remap-path-prefix={path}=/target")
-        remaps.append(f"--remap-path-prefix={src_dir.resolve()}=/src")
+            target_path = build_dir / target_dir
+            remaps.append(f"--remap-path-prefix={target_path}=/target")
+        else:
+            target_path = lockfile.parent / "target"
+        remaps.append(f"--remap-path-prefix={checkout}=/src")
 
         # Cargo combines cfg(all()) flags with the target triple's flags.
         # Both take precedence over build.rustflags.
@@ -159,8 +163,33 @@ class RustBuilder:
             logger.info("[dry-run] environment overrides: %r", self.tool.tool.env)
 
         for target in self.plan.targets:
+            target_env = env.copy()
+            windows = target.endswith("-windows-msvc")
+
+            # Native dependencies compile outside rustc. Remap __FILE__ and
+            # debug filenames in Clang for checked-in and generated sources.
+            maps = [
+                f"-ffile-prefix-map={checkout}=/src",
+                f"-ffile-prefix-map={target_path}=/target",
+            ]
+            overrides = target_env.get("CCC_OVERRIDE_OPTIONS", "#")
+            if windows:
+                if rust := target_env.get("ASTRAL_WINDOWS_RUST"):
+                    target_env["RUSTUP_TOOLCHAIN"] = rust
+                cl_flags = target_env.get("CL_FLAGS", "")
+                native = subprocess.list2cmdline([f"/clang:{flag}" for flag in maps])
+                # The compiler command line itself contains the physical paths
+                # on the left of each prefix map. Omit it from CodeView.
+                target_env["CL_FLAGS"] = (
+                    f"{cl_flags} {native} /clang:-gno-codeview-command-line"
+                )
+            else:
+                # Clang splits CCC_OVERRIDE_OPTIONS on spaces.
+                overrides += "".join(f" +{flag}" for flag in maps if " " not in flag)
+            target_env["CCC_OVERRIDE_OPTIONS"] = overrides
+
             target_command = [*command, "--target", target]
-            if target.endswith("-windows-msvc"):
+            if windows:
                 # Derive the PE timestamp from the binary's contents.
                 target_command.extend(["--", "-C", "link-arg=/Brepro"])
             if self.plan.dry_run:
@@ -170,12 +199,6 @@ class RustBuilder:
                     build_dir,
                 )
             else:
-                target_env = env.copy()
-                if target.endswith("-windows-msvc") and (
-                    rust := target_env.get("ASTRAL_WINDOWS_RUST")
-                ):
-                    target_env["RUSTUP_TOOLCHAIN"] = rust
-
                 # Record '.' as the compilation directory to keep the temporary
                 # build path out of the debug info for glibc and libunwind.
                 # See https://github.com/ziglang/zig/issues/9361 for the broader
