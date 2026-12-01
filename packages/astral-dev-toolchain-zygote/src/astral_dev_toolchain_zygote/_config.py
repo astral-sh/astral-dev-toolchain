@@ -6,6 +6,7 @@ from pathlib import Path
 @dataclass(frozen=True)
 class ImageConfig:
     targets: tuple[str, ...]
+    rust_toolchain: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> ImageConfig:
@@ -22,4 +23,7 @@ class ImageConfig:
             raise TypeError("missing or invalid [rust] table")
 
         # New configs map triples to CI runners; existing images contain a list.
-        return cls(targets=tuple(str(target) for target in rust["targets"]))
+        return cls(
+            targets=tuple(str(target) for target in rust["targets"]),
+            rust_toolchain=rust.get("toolchain"),
+        )
