@@ -4,9 +4,9 @@ version = 1
 backend = "rust"
 name = "jaq"
 manifest = "jaq/Cargo.toml"
-repo = "https://github.com/01mf02/jaq"
+repo = "https://github.com/konsti-openai/jaq"
 
 [[source]]
-tag = "v3.1.2"
-commit = "f7fea9219d8d5364c91c6a0278765eaa0e6fa95e"
+tag = "konsti/update-cc"
+commit = "40361cb13c2167b0fac7ee395ae2b0427a2bb9b8"
 first-seen = 2026-10-22T06:47:09.208898Z

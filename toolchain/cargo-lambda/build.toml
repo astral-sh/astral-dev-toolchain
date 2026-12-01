@@ -4,7 +4,7 @@ version = 1
 backend = "rust"
 name = "cargo-lambda"
 manifest = "crates/cargo-lambda-cli/Cargo.toml"
-repo = "https://github.com/cargo-lambda/cargo-lambda"
+repo = "https://github.com/konsti-openai/cargo-lambda"
 
 [tool.env]
 # ring selects clang on Windows ARM64, but cargo-xwin supplies clang-cl flags.
@@ -17,5 +17,5 @@ repo = "https://github.com/cargo-lambda/cargo-lambda"
 "CFLAGS_aarch64-pc-windows-msvc" = "--driver-mode=cl"
 
 [[source]]
-tag = "v1.9.2"
-commit = "67129fc48dbfa3d75fb7de19fef9efb536082992"
+tag = "konsti/source-date-epoch"
+commit = "b4bcbadc31dd179697edbdeaa41b7a166ed75c69"
