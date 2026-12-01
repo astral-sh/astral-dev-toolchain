@@ -165,6 +165,8 @@ class RustBuilder:
         for target in self.plan.targets:
             target_env = env.copy()
             windows = target.endswith("-windows-msvc")
+            # The linker wrappers need the same physical target root as Cargo.
+            target_env["CARGO_TARGET_DIR"] = str(target_path)
 
             # Native dependencies compile outside rustc. Remap __FILE__ and
             # debug filenames in Clang for checked-in and generated sources.
@@ -199,8 +201,10 @@ class RustBuilder:
 
             target_command = [*command, "--target", target]
             if windows:
+                target_env["ASTRAL_LINK_CHECKOUT"] = str(checkout)
                 # Derive the PE timestamp from the binary's contents.
                 target_command.extend(["--", "-C", "link-arg=/Brepro"])
+                target_command.extend(["-C", "linker=astral-dev-toolchain-link"])
             if self.plan.dry_run:
                 logger.info(
                     "[dry-run] would have run: '%s' in '%s'",
