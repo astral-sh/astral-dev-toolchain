@@ -114,43 +114,46 @@ class RustBuilder:
         if self.plan.dry_run and self.tool.tool.env:
             logger.info("[dry-run] environment overrides: %r", self.tool.tool.env)
 
+        # Cargo and the linker wrappers need the same physical target root.
+        env["CARGO_TARGET_DIR"] = str(target_path)
+        # Native dependencies compile outside rustc. Remap __FILE__ and
+        # debug filenames for checked-in and generated sources in Clang.
+        maps = [
+            f"-ffile-prefix-map={checkout}=/src",
+            f"-ffile-prefix-map={target_path}=/target",
+        ]
         for target in self.plan.targets:
+            target_command = [*command, "--target", target]
             target_env = env.copy()
-            windows = target.endswith("-windows-msvc")
-
-            # Native dependencies compile outside rustc. Remap __FILE__ and
-            # debug filenames in Clang for checked-in and generated sources.
-            maps = [
-                f"-ffile-prefix-map={checkout}=/src",
-                f"-ffile-prefix-map={target_path}=/target",
-            ]
-            overrides = target_env.get("CCC_OVERRIDE_OPTIONS", "#")
-            if windows:
-                cl_flags = target_env.get("CL_FLAGS", "")
-                native = subprocess.list2cmdline([f"/clang:{flag}" for flag in maps])
-                # The compiler command line itself contains the physical paths
-                # on the left of each prefix map. Omit it from CodeView.
+            overrides = env.get("CCC_OVERRIDE_OPTIONS", "#")
+            if target.endswith("-windows-msvc"):
+                # cargo-xwin forwards CL_FLAGS to cc via CFLAGS and CXXFLAGS.
+                # Ask cc to honor quoting when a prefix contains spaces.
+                target_env["CC_SHELL_ESCAPED_FLAGS"] = "1"
+                native = shlex.join(f"/clang:{flag}" for flag in maps)
+                cl_flags = env.get("CL_FLAGS", "")
+                # The command line contains the original paths in each map.
                 target_env["CL_FLAGS"] = (
                     f"{cl_flags} {native} /clang:-gno-codeview-command-line"
                 )
-                # CodeView's S_OBJNAME also records the absolute output object
-                # path. Pass an empty name to both clang and clang-cl. Each ^
+                # Clear CodeView's S_OBJNAME for clang and clang-cl. Each ^
                 # prepends one argument, so -Xclang precedes -object-file-name=.
                 # Switch to CC_REPRODUCIBLE_CODEVIEW=1 once the affected tools
-                # lock a version of cc with both changes:
-                # https://github.com/rust-lang/cc-rs/pull/2136 adds the env var.
-                # https://github.com/rust-lang/cc-rs/pull/2137 supports plain
-                # clang targeting Windows, which ring uses on ARM64.
+                # lock cc >= 1.13.0 (rust-lang/cc-rs#2136 and #2137).
                 overrides += " ^-object-file-name= ^-Xclang"
+                target_env["ASTRAL_LINK_CHECKOUT"] = str(checkout)
+                # Derive the PE timestamp from the binary's contents.
+                target_command.extend(["--", "-C", "link-arg=/Brepro"])
+                target_command.extend(["-C", "linker=astral-dev-toolchain-link"])
             else:
                 # Clang splits CCC_OVERRIDE_OPTIONS on spaces.
                 overrides += "".join(f" +{flag}" for flag in maps if " " not in flag)
+                if target.endswith("-linux-gnu"):
+                    # Zig compiles glibc and libunwind in a temporary directory.
+                    # https://github.com/ziglang/zig/issues/9361
+                    overrides += " +-fdebug-compilation-dir=."
             target_env["CCC_OVERRIDE_OPTIONS"] = overrides
 
-            target_command = [*command, "--target", target]
-            if windows:
-                # Derive the PE timestamp from the binary's contents.
-                target_command.extend(["--", "-C", "link-arg=/Brepro"])
             if self.plan.dry_run:
                 logger.info(
                     "[dry-run] would have run: '%s' in '%s'",
@@ -158,19 +161,6 @@ class RustBuilder:
                     build_dir,
                 )
             else:
-                # Record '.' as the compilation directory to keep the temporary
-                # build path out of the debug info for glibc and libunwind.
-                # See https://github.com/ziglang/zig/issues/9361 for the broader
-                # request for relative debug paths in Zig.
-                if target.endswith("-linux-gnu"):
-                    # Rust and linker flags don't reach Zig's Clang invocations.
-                    # In CCC_OVERRIDE_OPTIONS, '+' appends the flag and '#'
-                    # silences Clang's override log.
-                    # See https://github.com/llvm/llvm-project/pull/142396
-                    overrides = target_env.get("CCC_OVERRIDE_OPTIONS", "#")
-                    target_env["CCC_OVERRIDE_OPTIONS"] = (
-                        f"{overrides} +-fdebug-compilation-dir=."
-                    )
                 subprocess.run(
                     target_command,
                     check=True,
