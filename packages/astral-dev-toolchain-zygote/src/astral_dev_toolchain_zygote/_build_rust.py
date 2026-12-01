@@ -152,6 +152,13 @@ class RustBuilder:
                     # Zig compiles glibc and libunwind in a temporary directory.
                     # https://github.com/ziglang/zig/issues/9361
                     overrides += " +-fdebug-compilation-dir=."
+                elif target.endswith("-apple-darwin"):
+                    # LLD supports -oso_prefix for debug maps. Zig's linker
+                    # rejects it (https://github.com/ziglang/zig/issues/18145).
+                    if wrapper := env.get("RUSTC_WRAPPER"):
+                        target_env["ASTRAL_RUSTC_WRAPPER"] = wrapper
+                    target_env["RUSTC_WRAPPER"] = "astral-dev-toolchain-macos-rustc"
+                    target_command.extend(["--", "-C", "linker=rust-lld"])
             target_env["CCC_OVERRIDE_OPTIONS"] = overrides
 
             if self.plan.dry_run:
