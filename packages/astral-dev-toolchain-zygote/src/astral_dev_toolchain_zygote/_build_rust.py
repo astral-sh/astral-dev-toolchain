@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import tomllib
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +18,32 @@ from ._metadata import prepare_readme
 from ._plan import Plan
 
 logger = logging.getLogger(__name__)
+
+
+def _configure_backports(lockfile: Path, build_dir: Path) -> None:
+    with lockfile.open("rb") as stream:
+        packages = tomllib.load(stream)["package"]
+    registry = "registry+https://github.com/rust-lang/crates.io-index"
+    # Cargo applies paths by name across all versions and sources.
+    counts = Counter(pkg["name"] for pkg in packages)
+    locked = {
+        f"{pkg['name']}-{pkg['version']}"
+        for pkg in packages
+        if pkg.get("source") == registry and counts[pkg["name"]] == 1
+    }
+    paths = [
+        str(path)
+        for path in sorted(Path("/app/patched-crates").glob("*"))
+        if path.name in locked
+    ]
+    if paths:
+        # Maturin omits --config from the Cargo metadata call for the
+        # SBOM. Both metadata and compilation read the build config.
+        cargo_dir = build_dir / ".cargo"
+        cargo_dir.mkdir()
+        (cargo_dir / "config.toml").write_text(
+            tomlkit.dumps({"paths": paths}), encoding="utf-8"
+        )
 
 
 @dataclass(frozen=True)
@@ -57,24 +84,11 @@ class RustBuilder:
             command.extend(["--features", ",".join(self.tool.tool.features)])
         command.extend(["--out", self.plan.output_dir])
 
-        # Cargo path overrides apply the image's backports to the exact locked
-        # versions, leaving the shared registry and the dependency graph intact.
+        # Select backports by the versions in Cargo.lock. Enforce that same
+        # lockfile so Cargo can't resolve a different version during the build.
         if lockfile.is_file():
-            with lockfile.open("rb") as stream:
-                packages = tomllib.load(stream)["package"]
-            registry = "registry+https://github.com/rust-lang/crates.io-index"
-            locked = {
-                f"{pkg['name']}-{pkg['version']}"
-                for pkg in packages
-                if pkg.get("source") == registry
-            }
-            overrides = [
-                str(path)
-                for path in sorted(Path("/app/patched-crates").glob("*"))
-                if path.name in locked
-            ]
-            if overrides:
-                command.extend(["--config", f"paths={json.dumps(overrides)}"])
+            command.append("--locked")
+            _configure_backports(lockfile, build_dir)
 
         env = self._environment()
         # Generated sources under OUT_DIR can live outside the checkout.
