@@ -118,9 +118,10 @@ class RustBuilder:
             command.extend(["--features", ",".join(self.tool.tool.features)])
         command.extend(["--out", self.plan.output_dir])
 
-        # Cargo path overrides apply the image's backports to the exact locked
-        # versions, leaving the shared registry and the dependency graph intact.
+        # Select backports by the versions in Cargo.lock. Enforce that same
+        # lockfile so Cargo can't resolve a different version during the build.
         if lockfile.is_file():
+            command.append("--locked")
             with lockfile.open("rb") as stream:
                 packages = tomllib.load(stream)["package"]
             registry = "registry+https://github.com/rust-lang/crates.io-index"
