@@ -38,6 +38,15 @@ class RustBuilder:
     ) -> RustBuilder:
         return cls(plan=plan, tool=tool, package_name=package_name)
 
+    def _environment(self) -> dict[str, str]:
+        env = os.environ | self.tool.tool.env
+        # rustup reads the checkout's rust-toolchain.toml even for cargo
+        # metadata. Default to the image's pin so discovery and compilation
+        # both start with a provisioned compiler.
+        if self.plan.rust_toolchain:
+            env.setdefault("RUSTUP_TOOLCHAIN", self.plan.rust_toolchain)
+        return env
+
     def build(self, src_dir: Path, build_dir: Path) -> None:
         lockfile = self._prepare(src_dir, build_dir)
 
@@ -67,7 +76,7 @@ class RustBuilder:
             if overrides:
                 command.extend(["--config", f"paths={json.dumps(overrides)}"])
 
-        env = os.environ | self.tool.tool.env
+        env = self._environment()
         # Generated sources under OUT_DIR can live outside the checkout.
         # rustc uses the last matching prefix, so checkout paths keep /src.
         remaps = tomlkit.array()
@@ -181,7 +190,7 @@ class RustBuilder:
             ],
             check=True,
             cwd=src_dir,
-            env=os.environ | self.tool.tool.env,
+            env=self._environment(),
             stdout=subprocess.PIPE,
             text=True,
         )
