@@ -183,6 +183,15 @@ class RustBuilder:
                 target_env["CL_FLAGS"] = (
                     f"{cl_flags} {native} /clang:-gno-codeview-command-line"
                 )
+                # CodeView's S_OBJNAME also records the absolute output object
+                # path. Pass an empty name to both clang and clang-cl. Each ^
+                # prepends one argument, so -Xclang precedes -object-file-name=.
+                # Switch to CC_REPRODUCIBLE_CODEVIEW=1 once the affected tools
+                # lock a version of cc with both changes:
+                # https://github.com/rust-lang/cc-rs/pull/2136 adds the env var.
+                # https://github.com/rust-lang/cc-rs/pull/2137 supports plain
+                # clang targeting Windows, which ring uses on ARM64.
+                overrides += " ^-object-file-name= ^-Xclang"
             else:
                 # Clang splits CCC_OVERRIDE_OPTIONS on spaces.
                 overrides += "".join(f" +{flag}" for flag in maps if " " not in flag)
