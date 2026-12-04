@@ -10,6 +10,11 @@ tag = "v0.6.46"
 commit = "a9acf71d3d85185a5f1244146a184c52f7b4caf5"
 first-seen = 2026-11-02T06:40:02.747548Z
 
+[[source]]
+tag = "v0.6.47"
+commit = "6fd5ec8ee7091d052f73a6ce893aacbc6ffa7bed"
+first-seen = 2026-12-04T06:33:50.738770Z
+
 [[test]]
 name = "help"
 run = ["cargo-hack", "hack", "--help"]
