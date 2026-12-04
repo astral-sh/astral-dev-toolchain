@@ -12,6 +12,11 @@ first-seen = 2026-11-21T06:30:47.775142Z
 
 # Call the wheel's binary directly so the test can run without Cargo.
 # Pass llvm-cov as the first argument, as Cargo does for custom subcommands.
+[[source]]
+tag = "v0.9.3"
+commit = "fc6e45508da5c870c9f80cbcd552ef70231643f0"
+first-seen = 2026-12-04T06:33:51.193131Z
+
 [[test]]
 name = "help"
 run = ["cargo-llvm-cov", "llvm-cov", "--help"]
