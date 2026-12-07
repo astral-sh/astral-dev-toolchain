@@ -4,9 +4,9 @@ import logging
 import os
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -15,7 +15,7 @@ from astral_dev_toolchain_core import Toolchain
 
 from ._git import checkout
 from ._test import Tester
-from ._update import update_local
+from ._update import definitions, update_local
 
 _LOCAL_IMAGE = "astral-dev-toolchain-zygote:local"
 _LOG_FORMAT = "%(levelname)s %(message)s"
@@ -24,14 +24,11 @@ _TEST_SELECT_ENV = "ASTRAL_DEV_TOOLCHAIN_TEST_SELECT"
 logger = logging.getLogger(__name__)
 
 
-def _build_zygote(args: argparse.Namespace, docker: str) -> str:
-    if args.image:
-        return args.image
-
+def _build_zygote(docker: str, bootstrap_image: str | None = None) -> str:
     command = [docker, "build", "--tag", _LOCAL_IMAGE]
-    if args.bootstrap_image:
-        command.extend(["--build-arg", f"BOOTSTRAP_IMAGE={args.bootstrap_image}"])
-        logger.info("building local zygote image from %s", args.bootstrap_image)
+    if bootstrap_image:
+        command.extend(["--build-arg", f"BOOTSTRAP_IMAGE={bootstrap_image}"])
+        logger.info("building local zygote image from %s", bootstrap_image)
     else:
         logger.info("building local zygote image from the latest GHCR bootstrap")
     command.append(".")
@@ -159,16 +156,34 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
     if docker is None:
         parser.error("docker is not installed or not present on PATH")
 
-    image = _build_zygote(args, docker)
-    with TemporaryDirectory() as tempdir:
-        sources = Path(tempdir)
-        for tool in Toolchain.load(args.toolchain_dir, args.select).tools:
-            checkout(tool, sources)
-        _run_zygote(args, docker, image, output_dir, sources)
+    image = args.image or _build_zygote(docker, args.bootstrap_image)
+    for definition in definitions(args.toolchain_dir, args.select):
+        with TemporaryDirectory() as tempdir:
+            toolchain = Path(tempdir)
+            directory = toolchain / definition.tool.source.commit
+            directory.mkdir()
+            (directory / "build.toml").write_text(definition.text, encoding="utf-8")
+            checkout(definition.tool, directory / "src")
+            _run_zygote(
+                docker,
+                image,
+                toolchain,
+                output_dir,
+                verbose=args.verbose,
+                dry_run=args.dry_run,
+                targets=args.target,
+            )
 
 
 def _run_zygote(
-    args: argparse.Namespace, docker: str, image: str, output_dir: Path, sources: Path
+    docker: str,
+    image: str,
+    toolchain: Path,
+    output_dir: Path,
+    *,
+    verbose: bool = False,
+    dry_run: bool = False,
+    targets: Sequence[str] = (),
 ) -> None:
     command = [
         docker,
@@ -186,32 +201,26 @@ def _run_zygote(
     command.extend(
         [
             "--mount",
-            f"type=bind,source={args.toolchain_dir},target=/toolchain,readonly",
-            "--mount",
-            f"type=bind,source={sources},target=/sources,readonly",
+            f"type=bind,source={toolchain},target=/toolchain,readonly",
             "--mount",
             f"type=bind,source={output_dir},target=/dist",
             image,
         ]
     )
-    if args.verbose:
+    if verbose:
         command.append("--verbose")
     command.append("build")
-    if args.dry_run:
+    if dry_run:
         command.append("--dry-run")
-    if args.select:
-        command.extend(["--select", *args.select])
-    for target in args.target:
+    for target in targets:
         command.extend(["--target", target])
 
     logger.info("running toolchain build in %s", image)
     logger.debug("running: %s", shlex.join(command))
 
-    # Keep the source mount alive until Docker exits, including on cancellation.
-    with subprocess.Popen(command) as process:
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(sig, lambda signum, _: process.send_signal(signum))
-        raise SystemExit(process.wait())
+    result = subprocess.run(command, check=False)
+    if result.returncode:
+        raise SystemExit(result.returncode)
 
 
 def _do_test(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

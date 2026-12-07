@@ -33,7 +33,7 @@ class Builder:
             build_dir = Path(tempdir) / "builder"
             build_dir.mkdir()
             # Builds can modify the checkout, including its Cargo configuration.
-            source = Path("/sources") / self.tool.source.commit
+            source = self.plan.toolchain_dir / self.tool.source.commit / "src"
             shutil.copytree(source, src_dir, symlinks=True)
 
             package_name = self.tool.python_package_name

@@ -18,53 +18,49 @@ class GitError(RuntimeError):
     pass
 
 
-def checkout(tool: Tool, sources: Path) -> None:
-    # Keep Git metadata outside the directory mounted in the container.
+def checkout(tool: Tool, destination: Path) -> None:
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9_.-]+)+", tool.tool.repo):
+        raise GitError(f"expected a public HTTPS repository for {tool.tool.name}")
+
+    # Tool definitions can come from pull requests. Fetch anonymously, without
+    # inheriting host credentials, URL rewrites, hooks, or checkout filters.
     with TemporaryDirectory() as repo:
-        env = os.environ.copy()
-        env.setdefault("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file")
-        subprocess.run(
-            [
-                "git",
-                "clone",
-                "--no-checkout",
-                "--no-local",
-                "--depth=1",
-                "--branch",
-                tool.source.tag,
-                "--",
-                tool.tool.repo,
-                repo,
-            ],
-            check=True,
-            env=env,
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": repo,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_ALLOW_PROTOCOL": "https",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_LFS_SKIP_SMUDGE": "1",
+        }
+
+        def git(*args: str) -> str:
+            return subprocess.check_output(
+                ["git", *args], cwd=repo, env=env, text=True
+            ).strip()
+
+        git(
+            "clone",
+            "--no-checkout",
+            "--template=",
+            "--depth=1",
+            "--branch",
+            tool.source.tag,
+            "--",
+            tool.tool.repo,
+            ".",
         )
-        actual = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=repo, text=True
-        ).strip()
+        actual = git("rev-parse", "HEAD")
         if actual != tool.source.commit:
             raise GitError(
                 f"source commit mismatch for {tool.tool.name}: "
                 f"expected {tool.source.commit}, got {actual}"
             )
 
-        directory = sources / actual
-        if not directory.exists():
-            directory.mkdir()
-            subprocess.run(
-                [
-                    "git",
-                    "-c",
-                    "core.autocrlf=false",
-                    "--work-tree",
-                    directory,
-                    "checkout",
-                    "--detach",
-                    actual,
-                ],
-                cwd=repo,
-                check=True,
-            )
+        # Export only tracked files, without running post-checkout hooks.
+        git("read-tree", actual)
+        git("checkout-index", "--all", f"--prefix={destination}/")
 
 
 class Git:
