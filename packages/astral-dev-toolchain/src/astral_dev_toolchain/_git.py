@@ -1,4 +1,4 @@
-"""Read upstream tags through Git without a clone or a hosting-service API."""
+"""Fetch pinned tool sources and discover upstream tags."""
 
 import logging
 import os
@@ -6,12 +6,65 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Collection
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from astral_dev_toolchain_core import Tool
 
 logger = logging.getLogger(__name__)
 
 
 class GitError(RuntimeError):
     pass
+
+
+def checkout(tool: Tool, sources: Path) -> None:
+    # Keep Git metadata outside the directory mounted in the container.
+    with TemporaryDirectory() as repo:
+        env = os.environ.copy()
+        env.setdefault("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file")
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--no-checkout",
+                "--no-local",
+                "--depth=1",
+                "--branch",
+                tool.source.tag,
+                "--",
+                tool.tool.repo,
+                repo,
+            ],
+            check=True,
+            env=env,
+        )
+        actual = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+        ).strip()
+        if actual != tool.source.commit:
+            raise GitError(
+                f"source commit mismatch for {tool.tool.name}: "
+                f"expected {tool.source.commit}, got {actual}"
+            )
+
+        directory = sources / actual
+        if not directory.exists():
+            directory.mkdir()
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "core.autocrlf=false",
+                    "--work-tree",
+                    directory,
+                    "checkout",
+                    "--detach",
+                    actual,
+                ],
+                cwd=repo,
+                check=True,
+            )
 
 
 class Git:
