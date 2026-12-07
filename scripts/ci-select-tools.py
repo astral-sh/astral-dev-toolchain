@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import TypedDict
 
-from astral_dev_toolchain_core import Tool
+from astral_dev_toolchain_core import Tool, Toolchain
 
 
 class _Target(TypedDict):
@@ -32,7 +32,7 @@ def main() -> None:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     event_name = os.environ["GITHUB_EVENT_NAME"]
     definitions = {
-        path: Tool.load(path) for path in Path("toolchain").glob("*/build.toml")
+        path: Tool.load(path) for path in Toolchain.definition_paths(Path("toolchain"))
     }
     by_name = {tool.tool.name: tool for tool in definitions.values()}
 
@@ -79,9 +79,9 @@ def main() -> None:
             ],
         )
         selected = [
-            definitions[Path(path)].tool.name
-            for path in changed.decode().split("\0")
-            if Path(path) in definitions
+            definitions[path].tool.name
+            for name in changed.decode().split("\0")
+            if (path := Path(name).resolve()) in definitions
         ]
 
     tools = sorted(set(selected))
