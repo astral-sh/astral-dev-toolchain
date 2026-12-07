@@ -1,4 +1,4 @@
-"""Fetch pinned tool sources and discover upstream tags."""
+"""Read upstream tags through Git without a clone or a hosting-service API."""
 
 import logging
 import os
@@ -6,61 +6,12 @@ import re
 import subprocess
 import time
 from collections.abc import Callable, Collection
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
-from astral_dev_toolchain_core import Tool
 
 logger = logging.getLogger(__name__)
 
 
 class GitError(RuntimeError):
     pass
-
-
-def checkout(tool: Tool, destination: Path) -> None:
-    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9_.-]+)+", tool.tool.repo):
-        raise GitError(f"expected a public HTTPS repository for {tool.tool.name}")
-
-    # Tool definitions can come from pull requests. Fetch anonymously, without
-    # inheriting host credentials, URL rewrites, hooks, or checkout filters.
-    with TemporaryDirectory() as repo:
-        env = {
-            "PATH": os.environ["PATH"],
-            "HOME": repo,
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_ALLOW_PROTOCOL": "https",
-            "GIT_TERMINAL_PROMPT": "0",
-            "GIT_LFS_SKIP_SMUDGE": "1",
-        }
-
-        def git(*args: str) -> str:
-            return subprocess.check_output(
-                ["git", *args], cwd=repo, env=env, text=True
-            ).strip()
-
-        git(
-            "clone",
-            "--no-checkout",
-            "--template=",
-            "--depth=1",
-            "--branch",
-            tool.source.tag,
-            "--",
-            tool.tool.repo,
-            ".",
-        )
-        actual = git("rev-parse", "HEAD")
-        if actual != tool.source.commit:
-            raise GitError(
-                f"source commit mismatch for {tool.tool.name}: "
-                f"expected {tool.source.commit}, got {actual}"
-            )
-
-        # Export only tracked files, without running post-checkout hooks.
-        git("read-tree", actual)
-        git("checkout-index", "--all", f"--prefix={destination}/")
 
 
 class Git:

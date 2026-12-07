@@ -5,7 +5,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import tomlkit
-from astral_dev_toolchain._cli import _build_zygote, _run_zygote
 
 _GO_SOURCE = """\
 package main
@@ -22,7 +21,7 @@ def git(directory: Path, *args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=directory, text=True).strip()
 
 
-def build_tool(directory: Path, backend: str, image: str, output: Path) -> None:
+def prepare_tool(directory: Path, backend: str) -> None:
     (directory / "README.md").write_text(f"# {directory.name}\n")
     git(directory, "init", "-b", "hello")
     git(directory, "add", ".")
@@ -37,7 +36,6 @@ def build_tool(directory: Path, backend: str, image: str, output: Path) -> None:
         "hello",
     )
 
-    commit = git(directory, "rev-parse", "HEAD")
     definition = {
         "version": 1,
         "tool": {
@@ -46,31 +44,26 @@ def build_tool(directory: Path, backend: str, image: str, output: Path) -> None:
             "version": "0.1.0",
             "repo": str(directory),
         },
-        "source": [{"tag": "hello", "commit": commit}],
+        "source": [{"tag": "hello", "commit": git(directory, "rev-parse", "HEAD")}],
     }
-    with TemporaryDirectory() as tempdir:
-        toolchain = Path(tempdir)
-        tool = toolchain / commit
-        tool.mkdir()
-        (tool / "build.toml").write_text(tomlkit.dumps(definition))
-        git(directory, "checkout-index", "--all", f"--prefix={tool / 'src'}/")
-        _run_zygote("docker", image, toolchain, output)
+    (directory / "build.toml").write_text(tomlkit.dumps(definition))
 
 
 def main() -> None:
-    output = Path("toolchain-dist").resolve()
-    output.mkdir(exist_ok=True)
-    image = _build_zygote("docker")
     with TemporaryDirectory() as examples:
         rust = Path(examples) / "hello-rust"
         subprocess.run(["cargo", "new", "--bin", "--vcs", "none", rust], check=True)
-        build_tool(rust, "rust", image, output)
+        prepare_tool(rust, "rust")
 
         go = Path(examples) / "hello-go"
         go.mkdir()
         (go / "go.mod").write_text("module example.com/hello-go\n")
         (go / "main.go").write_text(_GO_SOURCE)
-        build_tool(go, "go", image, output)
+        prepare_tool(go, "go")
+
+        subprocess.run(
+            ["astral-dev-toolchain", "--toolchain-dir", examples, "build"], check=True
+        )
 
 
 if __name__ == "__main__":
