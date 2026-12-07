@@ -6,14 +6,12 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from astral_dev_toolchain_core import Toolchain
 
-from ._git import checkout
 from ._test import Tester
 from ._update import definitions, update_local
 
@@ -24,11 +22,14 @@ _TEST_SELECT_ENV = "ASTRAL_DEV_TOOLCHAIN_TEST_SELECT"
 logger = logging.getLogger(__name__)
 
 
-def _build_zygote(docker: str, bootstrap_image: str | None = None) -> str:
+def _build_zygote(args: argparse.Namespace, docker: str) -> str:
+    if args.image:
+        return args.image
+
     command = [docker, "build", "--tag", _LOCAL_IMAGE]
-    if bootstrap_image:
-        command.extend(["--build-arg", f"BOOTSTRAP_IMAGE={bootstrap_image}"])
-        logger.info("building local zygote image from %s", bootstrap_image)
+    if args.bootstrap_image:
+        command.extend(["--build-arg", f"BOOTSTRAP_IMAGE={args.bootstrap_image}"])
+        logger.info("building local zygote image from %s", args.bootstrap_image)
     else:
         logger.info("building local zygote image from the latest GHCR bootstrap")
     command.append(".")
@@ -156,34 +157,39 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
     if docker is None:
         parser.error("docker is not installed or not present on PATH")
 
-    image = args.image or _build_zygote(docker, args.bootstrap_image)
+    image = _build_zygote(args, docker)
     for definition in definitions(args.toolchain_dir, args.select):
+        tool = definition.tool
         with TemporaryDirectory() as tempdir:
             toolchain = Path(tempdir)
-            directory = toolchain / definition.tool.source.commit
+            directory = toolchain / tool.source.commit
             directory.mkdir()
             (directory / "build.toml").write_text(definition.text, encoding="utf-8")
-            checkout(definition.tool, directory / "src")
-            _run_zygote(
-                docker,
-                image,
-                toolchain,
-                output_dir,
-                verbose=args.verbose,
-                dry_run=args.dry_run,
-                targets=args.target,
+
+            src = directory / "src"
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": tempdir,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            }
+            clone = ["git", "clone", "--depth=1", "--branch", tool.source.tag]
+            subprocess.run(
+                [*clone, "--", tool.tool.repo, src], cwd=directory, env=env, check=True
             )
+            actual = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=src, env=env, text=True
+            ).strip()
+            if actual != tool.source.commit:
+                raise ValueError(
+                    f"source commit mismatch for {tool.tool.name}: "
+                    f"expected {tool.source.commit}, got {actual}"
+                )
+            shutil.rmtree(src / ".git")
+            _run_zygote(args, docker, image, output_dir, toolchain)
 
 
 def _run_zygote(
-    docker: str,
-    image: str,
-    toolchain: Path,
-    output_dir: Path,
-    *,
-    verbose: bool = False,
-    dry_run: bool = False,
-    targets: Sequence[str] = (),
+    args: argparse.Namespace, docker: str, image: str, output_dir: Path, toolchain: Path
 ) -> None:
     command = [
         docker,
@@ -207,12 +213,12 @@ def _run_zygote(
             image,
         ]
     )
-    if verbose:
+    if args.verbose:
         command.append("--verbose")
     command.append("build")
-    if dry_run:
+    if args.dry_run:
         command.append("--dry-run")
-    for target in targets:
+    for target in args.target:
         command.extend(["--target", target])
 
     logger.info("running toolchain build in %s", image)
