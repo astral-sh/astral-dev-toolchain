@@ -22,8 +22,6 @@ def git(directory: Path, *args: str) -> str:
 
 
 def prepare_tool(directory: Path, backend: str) -> None:
-    # The builder clones a pinned revision. A Git bundle lets it clone from
-    # the read-only /toolchain mount without a remote repository.
     (directory / "README.md").write_text(f"# {directory.name}\n")
     git(directory, "init", "-b", "hello")
     git(directory, "add", ".")
@@ -37,7 +35,6 @@ def prepare_tool(directory: Path, backend: str) -> None:
         "-m",
         "hello",
     )
-    git(directory, "bundle", "create", "source.bundle", "hello")
 
     definition = {
         "version": 1,
@@ -45,7 +42,7 @@ def prepare_tool(directory: Path, backend: str) -> None:
             "backend": backend,
             "name": directory.name,
             "version": "0.1.0",
-            "repo": f"/toolchain/{directory.name}/source.bundle",
+            "repo": str(directory),
         },
         "source": [{"tag": "hello", "commit": git(directory, "rev-parse", "HEAD")}],
     }

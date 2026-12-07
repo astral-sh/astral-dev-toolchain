@@ -4,13 +4,16 @@ import logging
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from astral_dev_toolchain_core import Toolchain
 
+from ._git import checkout
 from ._test import Tester
 from ._update import update_local
 
@@ -157,6 +160,16 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         parser.error("docker is not installed or not present on PATH")
 
     image = _build_zygote(args, docker)
+    with TemporaryDirectory() as tempdir:
+        sources = Path(tempdir)
+        for tool in Toolchain.load(args.toolchain_dir, args.select).tools:
+            checkout(tool, sources)
+        _run_zygote(args, docker, image, output_dir, sources)
+
+
+def _run_zygote(
+    args: argparse.Namespace, docker: str, image: str, output_dir: Path, sources: Path
+) -> None:
     command = [
         docker,
         "run",
@@ -175,6 +188,8 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
             "--mount",
             f"type=bind,source={args.toolchain_dir},target=/toolchain,readonly",
             "--mount",
+            f"type=bind,source={sources},target=/sources,readonly",
+            "--mount",
             f"type=bind,source={output_dir},target=/dist",
             image,
         ]
@@ -192,8 +207,11 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
     logger.info("running toolchain build in %s", image)
     logger.debug("running: %s", shlex.join(command))
 
-    # Let Docker own signal forwarding and exit-status propagation directly.
-    os.execv(docker, command)
+    # Keep the source mount alive until Docker exits, including on cancellation.
+    with subprocess.Popen(command) as process:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda signum, _: process.send_signal(signum))
+        raise SystemExit(process.wait())
 
 
 def _do_test(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:

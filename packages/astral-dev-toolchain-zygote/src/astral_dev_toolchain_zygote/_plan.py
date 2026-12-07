@@ -22,7 +22,6 @@ def _which(bin: str) -> Path:
 
 @dataclass(kw_only=True)
 class Plan:
-    git_bin: Path
     cargo_bin: Path
     maturin_bin: Path
     go_bin: Path
@@ -51,7 +50,6 @@ class Plan:
         )
 
         return cls(
-            git_bin=_which("git"),
             cargo_bin=_which("cargo"),
             maturin_bin=_which("maturin"),
             go_bin=_which("go"),
