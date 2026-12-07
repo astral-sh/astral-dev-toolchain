@@ -167,6 +167,8 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
             (directory / "build.toml").write_text(definition.text, encoding="utf-8")
 
             src = directory / "src"
+            # We control the build hosts and trust callers to choose sources
+            # that are safe to clone with the host's Git credentials, hooks, and filters.
             clone = ["git", "clone", "--depth=1", "--branch", tool.source.tag]
             subprocess.run([*clone, "--", tool.tool.repo, src], check=True)
             actual = subprocess.check_output(
