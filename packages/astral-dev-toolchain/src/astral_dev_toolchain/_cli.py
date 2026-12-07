@@ -167,17 +167,10 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
             (directory / "build.toml").write_text(definition.text, encoding="utf-8")
 
             src = directory / "src"
-            env = {
-                "PATH": os.environ["PATH"],
-                "HOME": tempdir,
-                "GIT_CONFIG_NOSYSTEM": "1",
-            }
             clone = ["git", "clone", "--depth=1", "--branch", tool.source.tag]
-            subprocess.run(
-                [*clone, "--", tool.tool.repo, src], cwd=directory, env=env, check=True
-            )
+            subprocess.run([*clone, "--", tool.tool.repo, src], check=True)
             actual = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], cwd=src, env=env, text=True
+                ["git", "rev-parse", "HEAD"], cwd=src, text=True
             ).strip()
             if actual != tool.source.commit:
                 raise ValueError(
