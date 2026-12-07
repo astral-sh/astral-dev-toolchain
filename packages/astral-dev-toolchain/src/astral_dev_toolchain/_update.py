@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import tomlkit
-from astral_dev_toolchain_core import Tool, Toolchain, ToolSource
+from astral_dev_toolchain_core import Tool, ToolSource
 from packaging.version import Version
 from tomlkit.items import AoT, Array
 from tomlkit.toml_document import TOMLDocument
@@ -63,7 +63,9 @@ class Definition:
 
 def definitions(directory: Path, selected: Collection[str] = ()) -> list[Definition]:
     found: dict[str, Definition] = {}
-    for path in sorted(Toolchain.definition_paths(directory)):
+    for path in sorted(directory.glob("*/build.toml")):
+        if not path.resolve().is_relative_to(directory.resolve()):
+            raise ValueError(f"tool definition outside {directory}: {path}")
         definition = Definition.parse(path, path.read_text(encoding="utf-8"))
         name = definition.tool.tool.name
         if name in found:
