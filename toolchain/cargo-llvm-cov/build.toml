@@ -6,9 +6,11 @@ name = "cargo-llvm-cov"
 repo = "https://github.com/taiki-e/cargo-llvm-cov"
 
 [[source]]
-tag = "v0.9.2"
-commit = "d19511510348ec11cd3e6b6870fd0b582e4f6db1"
-first-seen = 2026-11-21T06:30:47.775142Z
+tag = "refs/pull/539/head"
+commit = "206a92c5f3cdcd71305d5cf8cf46e7bd06685943"
+
+[update]
+enabled = false
 
 # Call the wheel's binary directly so the test can run without Cargo.
 # Pass llvm-cov as the first argument, as Cargo does for custom subcommands.

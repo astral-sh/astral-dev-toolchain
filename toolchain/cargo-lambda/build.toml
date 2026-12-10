@@ -17,5 +17,8 @@ repo = "https://github.com/cargo-lambda/cargo-lambda"
 "CFLAGS_aarch64-pc-windows-msvc" = "--driver-mode=cl"
 
 [[source]]
-tag = "v1.9.2"
-commit = "67129fc48dbfa3d75fb7de19fef9efb536082992"
+tag = "refs/pull/941/head"
+commit = "b4bcbadc31dd179697edbdeaa41b7a166ed75c69"
+
+[update]
+enabled = false
