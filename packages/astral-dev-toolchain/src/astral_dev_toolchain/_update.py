@@ -64,6 +64,8 @@ class Definition:
 def definitions(directory: Path, selected: Collection[str] = ()) -> list[Definition]:
     found: dict[str, Definition] = {}
     for path in sorted(directory.glob("*/build.toml")):
+        if not path.resolve().is_relative_to(directory.resolve()):
+            raise ValueError(f"tool definition outside {directory}: {path}")
         definition = Definition.parse(path, path.read_text(encoding="utf-8"))
         name = definition.tool.tool.name
         if name in found:

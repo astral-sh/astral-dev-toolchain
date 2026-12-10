@@ -7,23 +7,18 @@ ARG MACOSX_SDK_SHA=041600eda65c6a668f66cb7d56b7d1da3e8bcc93
 # Users can override this through the host CLI's --bootstrap-image option.
 ARG BOOTSTRAP_IMAGE=ghcr.io/astral-sh/astral-dev-toolchain-bootstrap:latest
 
-FROM ubuntu:26.04@sha256:4095ef613201918336b5d7d00be15d8b09c72ddb77c80bca249c255887a64d87 AS ubuntu-build-deps
+FROM ubuntu:26.04@sha256:4095ef613201918336b5d7d00be15d8b09c72ddb77c80bca249c255887a64d87 AS base
 
 ARG TARGETARCH
 ARG UBUNTU_SNAPSHOT
 
-# ca-certificates are required before using the snapshot.
+# cargo-xwin and the HTTPS Ubuntu snapshot need the system CA certificates.
 RUN --mount=type=cache,id=astral-ubuntu-apt-lists-${TARGETARCH}-v4,target=/var/lib/apt/lists,sharing=locked \
     --mount=type=cache,id=astral-ubuntu-apt-archives-${TARGETARCH}-v1,target=/var/cache/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
     && DEBIAN_FRONTEND=noninteractive apt install -y --no-install-recommends --update ca-certificates \
     && sed -i "s|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/|" \
-        /etc/apt/sources.list.d/ubuntu.sources \
-    && apt update \
-    && DEBIAN_FRONTEND=noninteractive apt install -y --no-install-recommends \
-        git
-
-FROM ubuntu-build-deps AS base
+        /etc/apt/sources.list.d/ubuntu.sources
 
 ENV HOME=/app
 ENV CARGO_HOME=${HOME}/rust/cargo
@@ -37,20 +32,12 @@ ENV XWIN_CACHE_DIR=${HOME}/xwin-cache
 WORKDIR ${HOME}
 
 # Download the macOS cross-compilation SDK independently from Python and Rust.
-FROM ubuntu-build-deps AS macos-sdk
+FROM scratch AS macos-sdk
 
 ARG MACOSX_SDK_SHA
 
 # TODO: Replace with https://github.com/joseluisq/macosx-sdks?
-RUN --mount=type=tmpfs,target=/tmp/scratch \
-    cd /tmp/scratch \
-    && git clone --filter=blob:none --no-checkout https://github.com/phracker/MacOSX-SDKs \
-    && cd MacOSX-SDKs \
-    && git sparse-checkout set MacOSX11.3.sdk \
-    && git checkout -q ${MACOSX_SDK_SHA} \
-    && mkdir -p /app \
-    && mv MacOSX11.3.sdk /app/macos-sdk \
-    && rm -rf /app/macos-sdk/usr/share/man
+ADD https://github.com/phracker/MacOSX-SDKs.git#${MACOSX_SDK_SHA}:MacOSX11.3.sdk /
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
@@ -131,7 +118,7 @@ RUN --mount=type=cache,id=astral-ubuntu-runtime-apt-lists-${TARGETARCH}-v2,targe
         pkg-config \
     && ln -s /usr/bin/llvm-mt /usr/bin/mt.exe
 
-COPY --link --chmod=a+rX --from=macos-sdk ${HOME}/macos-sdk ${HOME}/macos-sdk
+COPY --link --chmod=a+rX --exclude=usr/share/man --from=macos-sdk / ${HOME}/macos-sdk/
 
 # macOS cross-compilation SDK environment.
 ENV SDKROOT=${HOME}/macos-sdk

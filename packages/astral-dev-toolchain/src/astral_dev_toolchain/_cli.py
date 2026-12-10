@@ -7,12 +7,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from astral_dev_toolchain_core import Toolchain
 
 from ._test import Tester
-from ._update import update_local
+from ._update import definitions, update_local
 
 _LOCAL_IMAGE = "astral-dev-toolchain-zygote:local"
 _LOG_FORMAT = "%(levelname)s %(message)s"
@@ -157,6 +158,38 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
         parser.error("docker is not installed or not present on PATH")
 
     image = _build_zygote(args, docker)
+    for definition in definitions(args.toolchain_dir, args.select):
+        tool = definition.tool
+        with TemporaryDirectory() as tempdir:
+            toolchain = Path(tempdir)
+            directory = toolchain / tool.source.commit
+            directory.mkdir()
+            (directory / "build.toml").write_text(definition.text, encoding="utf-8")
+
+            src = directory / "src"
+            # We control the build hosts and trust callers to choose sources
+            # that are safe to clone with the host's Git credentials, hooks, and filters.
+            clone = ["git", "clone", "--depth=1", "--no-checkout"]
+            subprocess.run(
+                [*clone, "--branch", tool.source.tag, "--", tool.tool.repo, src],
+                check=True,
+            )
+            actual = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=src, text=True
+            ).strip()
+            if actual != tool.source.commit:
+                raise ValueError(
+                    f"source commit mismatch for {tool.tool.name}: "
+                    f"expected {tool.source.commit}, got {actual}"
+                )
+            subprocess.run(["git", "checkout", "--detach", actual], cwd=src, check=True)
+            shutil.rmtree(src / ".git")
+            _run_zygote(args, docker, image, output_dir, toolchain)
+
+
+def _run_zygote(
+    args: argparse.Namespace, docker: str, image: str, output_dir: Path, toolchain: Path
+) -> None:
     command = [
         docker,
         "run",
@@ -173,7 +206,7 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
     command.extend(
         [
             "--mount",
-            f"type=bind,source={args.toolchain_dir},target=/toolchain,readonly",
+            f"type=bind,source={toolchain},target=/toolchain,readonly",
             "--mount",
             f"type=bind,source={output_dir},target=/dist",
             image,
@@ -184,16 +217,15 @@ def _do_build(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
     command.append("build")
     if args.dry_run:
         command.append("--dry-run")
-    if args.select:
-        command.extend(["--select", *args.select])
     for target in args.target:
         command.extend(["--target", target])
 
     logger.info("running toolchain build in %s", image)
     logger.debug("running: %s", shlex.join(command))
 
-    # Let Docker own signal forwarding and exit-status propagation directly.
-    os.execv(docker, command)
+    result = subprocess.run(command, check=False)
+    if result.returncode:
+        raise SystemExit(result.returncode)
 
 
 def _do_test(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
