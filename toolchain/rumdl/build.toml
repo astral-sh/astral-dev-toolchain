@@ -6,26 +6,21 @@ name = "rumdl"
 repo = "https://github.com/rvben/rumdl"
 
 [[source]]
-tag = "v0.3.6"
-commit = "8c360f36fec04dc001084f05b52d739b6ff66764"
-first-seen = 2026-11-25T06:34:55.327601Z
-[[source]]
 tag = "v0.3.10"
 commit = "77222b8817202baa27de547c45cc8bc4b3dd0518"
 first-seen = 2026-12-04T06:33:53.007695Z
+[[source]]
+tag = "v0.3.11"
+commit = "34f714c2914c35f30808824570a2666a6a6a88f9"
+first-seen = 2026-12-08T06:33:17.204279Z
 
 [[source]]
-tag = "v0.3.7"
-commit = "78baf2eacf51b8080050a7c3d14764846911b388"
-first-seen = 2026-12-04T06:33:53.007695Z
+tag = "v0.4.0"
+commit = "6727796b920b636834dfc08df224ecd27d5a8d9d"
+first-seen = 2026-12-09T06:40:40.379968Z
 
 [[source]]
-tag = "v0.3.8"
-commit = "cf01e14c3191e771caaaf2e3d79e2f3cc556453d"
-first-seen = 2026-12-04T06:33:53.007695Z
-
-[[source]]
-tag = "v0.3.9"
-commit = "37b8ddd977f5915c83282dceb78e19ac2b2f4308"
-first-seen = 2026-12-04T06:33:53.007695Z
+tag = "v0.4.1"
+commit = "73309ec4f5dc4a9676f0b0f9ecab2ce8cb7ce714"
+first-seen = 2026-12-09T06:40:40.379968Z
 
