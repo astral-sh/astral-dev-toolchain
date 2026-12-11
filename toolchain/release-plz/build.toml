@@ -14,9 +14,9 @@ repo = "https://github.com/release-plz/release-plz"
 "CFLAGS_aarch64-pc-windows-msvc" = "--driver-mode=cl /MD"
 
 [[source]]
-tag = "release-plz-v0.4.3"
-commit = "92e907a14715182c99c26eb734a4b3d7b3775a0b"
-first-seen = 2026-11-03T06:31:35.722212Z
+tag = "release-plz-v0.5.0"
+commit = "937c8c1eb5708fc7239889f6e4a5445275769769"
+first-seen = 2026-12-04T06:33:52.797543Z
 
 [update]
 tag-prefix = "release-plz-"
