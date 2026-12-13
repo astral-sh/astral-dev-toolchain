@@ -9,3 +9,8 @@ repo = "https://github.com/rust-cross/cargo-zigbuild"
 tag = "v0.24.1"
 commit = "f6fbb8d78a2f770e1625c0723280c01902b983c2"
 first-seen = 2026-11-05T06:32:02.380209Z
+[[source]]
+tag = "v0.25.0"
+commit = "7d2558f9411923b611f5b8531d8605cb865a538e"
+first-seen = 2026-12-13T06:36:54.922880Z
+
