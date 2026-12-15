@@ -15,5 +15,15 @@ tag = "cargo-nextest-0.9.152"
 commit = "26ebeda79b9ae1d008cf64ddb01984bcaa6e1239"
 first-seen = 2026-11-14T06:29:36.896762Z
 
+[[source]]
+tag = "cargo-nextest-0.9.153"
+commit = "b475b13860fbf00fe747247aecfc71dd412d8398"
+first-seen = 2026-12-15T06:40:52.289156Z
+
+[[source]]
+tag = "cargo-nextest-0.9.154"
+commit = "9849ad24192005e6bea8180681ceb80686fcd5ee"
+first-seen = 2026-12-15T06:40:52.289156Z
+
 [update]
 tag-prefix = "cargo-nextest-"
