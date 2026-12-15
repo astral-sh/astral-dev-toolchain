@@ -22,16 +22,6 @@
     {
       "caller": "astral-dev-toolchain",
       "environment": "automations",
-      "caller_ref": "refs/pull/*/merge",
-      "caller_workflow": "ci.yml",
-      "reusable_workflow": "astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@d99aa1437edabb387bac29fdcafc20f53f97d9c4",
-      "on": ["pull_request"],
-      "permissions": { "pull_requests": "write" },
-      "target": "astral-dev-toolchain"
-    },
-    {
-      "caller": "astral-dev-toolchain",
-      "environment": "automations",
       "caller_workflow": "toolchain-update.yml",
       "on": ["schedule", "workflow_dispatch"],
       "permissions": { "contents": "write", "pull_requests": "write" },
