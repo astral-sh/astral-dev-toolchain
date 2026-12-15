@@ -24,13 +24,13 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    # The automations STS policy must authorize this exact workflow SHA.
-    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@e0360b8b59814eed0f8f046cc168862da1f02027 # github-actions PR 94
+    uses: $/.github/workflows/verify-review-program.yml
     secrets:
       OPENAI_IDENTITY_PROVIDER_ID: ${{ secrets.OPENAI_IDENTITY_PROVIDER_ID }}
       OPENAI_SERVICE_ACCOUNT_ID: ${{ secrets.OPENAI_SERVICE_ACCOUNT_ID }}
-      STS_API_URL: ${{ secrets.STS_API_URL }}
     with:
+      use-depot: false
+      threat-models: agents/references
       setup: uv-sync-workspace
     permissions:
       contents: read

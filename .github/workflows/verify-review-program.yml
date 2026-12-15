@@ -1,0 +1,228 @@
+# Temporary copy of astral-sh/github-actions at e0360b8b59814eed0f8f046cc168862da1f02027.
+on:
+  workflow_call:
+    secrets:
+      OPENAI_IDENTITY_PROVIDER_ID:
+        required: true
+      OPENAI_SERVICE_ACCOUNT_ID:
+        required: true
+    inputs:
+      use-depot:
+        type: boolean
+        required: true
+      setup:
+        type: string
+        required: false
+      threat-models:
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  UV_LOCKED: 1
+
+jobs:
+  review:
+    name: "security review"
+    # A caller can invoke this nested workflow directly. Guard the job that gets OIDC.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository_id == '1341197863' &&
+      github.actor_id == '1200832' &&
+      github.event.pull_request.number == 177 &&
+      github.event.pull_request.draft &&
+      github.head_ref == 'ee/verify-daybreak-review-94' &&
+      github.run_attempt == '1' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ${{ inputs.use-depot && 'depot-ubuntu-24.04' || 'ubuntu-24.04' }}
+    environment:
+      name: security-automations
+      deployment: false
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # for OpenAI
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout review implementation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: astral-sh/github-actions
+          ref: e0360b8b59814eed0f8f046cc168862da1f02027
+          sparse-checkout: security-pr-review
+          persist-credentials: false
+
+      - name: Save review implementation
+        run: cp -R security-pr-review "$RUNNER_TEMP/pull-request-review-source"
+
+      - name: "Checkout Codex Security plugin"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openai/plugins
+          ref: 1e285826e604f66f7208f7ac4dba0fe8341d1f57
+          sparse-checkout: |
+            .agents/plugins
+            plugins/codex-security
+          persist-credentials: false
+
+      # A nested checkout would leave a post-action pointing into the writable review tree.
+      - name: Save Codex Security plugin
+        run: |
+          mkdir "$RUNNER_TEMP/codex-security-plugin"
+          cp -R .agents plugins "$RUNNER_TEMP/codex-security-plugin/"
+
+      - name: Checkout caller repository
+        uses: astral-sh/github-actions/pull-request-review/checkout@e0360b8b59814eed0f8f046cc168862da1f02027
+        with:
+          # Even a stacked PR must use trusted setup files before the sandbox starts.
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+
+      - name: Prepare review configuration
+        env:
+          REVIEW_SETUP: ${{ inputs.setup }}
+          THREAT_MODELS: ${{ inputs.threat-models }}
+        run: bash "$RUNNER_TEMP/pull-request-review-source/scripts/setup.sh"
+
+      - name: "Install Codex Security plugin"
+        run: '"$REVIEW_CONFIG/scripts/install-codex-security.sh" "$REVIEW_CONFIG/codex"'
+
+      - name: Check out pull request for review
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git checkout --detach "$HEAD_SHA"
+
+      - name: "Collect pull request context"
+        run: bash "$REVIEW_CONFIG/scripts/collect-context.sh"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+      # codex-action configures these only on GitHub-hosted runners.
+      - name: "Enable Linux user namespaces for bubblewrap"
+        run: |
+          current_userns="$(sysctl -n kernel.unprivileged_userns_clone 2>/dev/null || true)"
+          if [ -n "$current_userns" ] && [ "$current_userns" != "1" ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+
+          current_apparmor="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)"
+          if [ -n "$current_apparmor" ] && [ "$current_apparmor" != "0" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Report only the program selected by the Responses API
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_RUNTIME_TOKEN
+          mkdir -m 700 review-metadata-bin
+          cat > review-metadata-bin/codex <<'METADATA'
+          #!/usr/bin/python3 -I
+          import collections
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+
+          # Run only the CLI, after the action removed the runner's OIDC credentials.
+          if any(os.environ.get(k) for k in (
+              "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RUNTIME_TOKEN"
+          )):
+              sys.exit("Unexpected runner credentials in CLI environment")
+          own = os.path.dirname(os.path.realpath(__file__))
+          os.environ["PATH"] = os.pathsep.join(
+              p for p in os.get_exec_path() if os.path.realpath(p) != own
+          )
+          cli = shutil.which("codex")
+          if not cli or sys.argv[1:2] != ["exec"]:
+              sys.exit("Expected codex exec")
+
+          # Consume only the CLI's Responses event trace, in memory. Never copy the
+          # trace to the workflow log or an artifact. The action reads its output file.
+          counts = {"response.created": collections.Counter(), "response.completed": collections.Counter()}
+          prefix = re.compile(rb"^\S+Z\s+TRACE\s+codex_api::sse::responses: SSE event: (.+)$")
+          env = dict(os.environ, RUST_LOG="codex_api::sse::responses=trace")
+          with subprocess.Popen([cli, *sys.argv[1:]], env=env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE) as child:
+              for line in child.stderr:
+                  match = prefix.match(re.sub(rb"\x1b\[[0-9;]*m", b"", line))
+                  if not match:
+                      continue
+                  try:
+                      event = json.loads(match[1])
+                      kind = event["type"]
+                      if kind not in counts:
+                          continue
+                      response = event["response"]
+                      programs = response.get("access_programs")
+                      if "access_programs" not in response:
+                          value = "missing"
+                      elif programs is None:
+                          value = "null"
+                      elif isinstance(programs, dict) and programs.get("cyber") in (
+                          "daybreak_blue", "standard", "daybreak_red"
+                      ):
+                          value = programs["cyber"]
+                      else:
+                          value = "unknown"
+                      counts[kind][value] += 1
+                  except (ValueError, KeyError, TypeError, AttributeError):
+                      continue
+
+          print("REVIEW_API_PROGRAMS " + json.dumps(counts), flush=True)
+          if child.returncode:
+              sys.exit(child.returncode)
+          if not counts["response.completed"]:
+              sys.exit("No completed Responses events observed")
+          METADATA
+          chmod 700 review-metadata-bin/codex
+          echo "$RUNNER_TEMP/review-metadata-bin" >> "$GITHUB_PATH"
+
+      - name: "Review pull request"
+        id: review
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
+        env:
+          # Codex 0.172 omits access_programs without local auth. The proxy uses OIDC.
+          # TODO: Remove this public placeholder and the capability override in
+          # install-codex-security.sh once codex-action supports Daybreak over OIDC.
+          CODEX_API_KEY: "oidc-proxy-placeholder"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TMPDIR: ${{ runner.temp }}/codex-security
+        with:
+          codex-version: "0.172.0"
+          github-oidc: "true"
+          oidc-audience: astral-sh/security-automations
+          identity-provider-id: ${{ secrets.OPENAI_IDENTITY_PROVIDER_ID }}
+          service-account-id: ${{ secrets.OPENAI_SERVICE_ACCOUNT_ID }}
+          codex-home: "${{ env.REVIEW_CONFIG }}/codex"
+          model: gpt-6.3-astra
+          effort: xhigh
+          codex-args: '["--cyber-access-program", "daybreak_blue"]'
+          permission-profile: "pull-request-review"
+          safety-strategy: drop-sudo
+          allow-bot-users: "astral-automations-bot[bot],renovate[bot]"
+          prompt-file: "${{ runner.temp }}/pull-request-security-review-prompt.md"
+          output-schema-file: "${{ env.REVIEW_CONFIG }}/schema.json"
+          output-file: "${{ runner.temp }}/pull-request-review-result.json"
+
+      - name: "Check review coverage"
+        if: steps.review.outcome == 'success'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_RUNTIME_TOKEN
+          bash "$REVIEW_CONFIG/scripts/check-coverage.sh"
