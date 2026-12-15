@@ -25,7 +25,7 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     # The automations STS policy must authorize this exact workflow SHA.
-    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@7ebf27fe92753f468bde4f8631d1f79e69b3f8fc # 2026.12.15.0
+    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@b04dd644a85613e279989db1082e00860ec2598c # 2026.12.15.1
     with:
       setup: uv-sync-workspace
     permissions:
