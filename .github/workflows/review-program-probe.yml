@@ -1,0 +1,83 @@
+name: Verify security review program
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+    paths: [.github/workflows/review-program-probe.yml]
+
+permissions: {}
+
+jobs:
+  metadata:
+    if: >-
+      github.repository_id == '1341197863' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.head_ref == 'ee/review-program-metadata-probe' &&
+      github.event.pull_request.draft &&
+      github.actor_id == '1200832' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: security-automations
+      deployment: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Start the security reviewer's OIDC proxy
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
+        with:
+          codex-version: "0.172.0"
+          github-oidc: "true"
+          oidc-audience: astral-sh/security-automations
+          identity-provider-id: ${{ secrets.OPENAI_IDENTITY_PROVIDER_ID }}
+          service-account-id: ${{ secrets.OPENAI_SERVICE_ACCOUNT_ID }}
+          codex-home: ${{ runner.temp }}/review-program-probe
+          safety-strategy: drop-sudo
+
+      - name: Read the default program from one benign response
+        shell: bash
+        run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_RUNTIME_TOKEN
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const config = readFileSync(join(process.env.RUNNER_TEMP, 'review-program-probe', 'config.toml'), 'utf8');
+          const base = config.match(/^base_url = "(http:\/\/127\.0\.0\.1:\d+\/v1)"$/m)?.[1];
+          if (!base) throw Error('Missing local Codex Action proxy');
+
+          const response = await fetch(base + '/responses', {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(180000),
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              model: 'gpt-6.3-astra',
+              reasoning: {effort: 'xhigh'},
+              input: 'Reply with only OK.',
+              store: false,
+            }),
+          });
+          if (!response.ok) throw Error('Responses returned HTTP ' + response.status);
+          const data = await response.json().catch(() => null);
+          if (data?.status !== 'completed') throw Error('No completed response');
+
+          function field(obj, key) {
+            if (!Object.hasOwn(obj, key)) return '<absent>';
+            if (obj[key] === null) return null;
+            if (typeof obj[key] === 'string' && /^[a-zA-Z0-9._-]{1,96}$/.test(obj[key])) return obj[key];
+            return '<unexpected>';
+          }
+          const programs = data.access_programs;
+          const metadata = {
+            model: field(data, 'model'),
+            access_programs: programs && typeof programs === 'object'
+              ? {cyber: field(programs, 'cyber')}
+              : field(data, 'access_programs'),
+          };
+          console.log('PROBE_RESULT ' + JSON.stringify(metadata));
+          JS
