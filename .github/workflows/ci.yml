@@ -25,16 +25,9 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     # The automations STS policy must authorize this exact workflow SHA.
-    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@1a088778ee5c2ece6b042d5e9144318b9713de46 # 2026.12.04.0
+    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@7ebf27fe92753f468bde4f8631d1f79e69b3f8fc # 2026.12.15.0
     with:
-      # NOTE: can be bumped to 26.04 or latest once codex-action
-      # works there.
-      # See: <https://github.com/openai/codex-action/issues/188>
-      runner: ubuntu-24.04
-      setup-command: uv sync --frozen --all-packages
-    # Required for automations environment secrets; the pinned workflow does
-    # not declare named workflow_call secrets. Only same-repository PRs run.
-    secrets: inherit # zizmor: ignore[secrets-inherit]
+      setup: uv-sync-workspace
     permissions:
       contents: read
       issues: read
