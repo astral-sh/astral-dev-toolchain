@@ -5,6 +5,8 @@ import logging
 import os
 import shlex
 import subprocess
+import tomllib
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,10 +20,37 @@ from ._plan import Plan
 logger = logging.getLogger(__name__)
 
 
+def _configure_backports(lockfile: Path, build_dir: Path) -> None:
+    with lockfile.open("rb") as stream:
+        packages = tomllib.load(stream)["package"]
+    registry = "registry+https://github.com/rust-lang/crates.io-index"
+    # Cargo applies paths by name across all versions and sources.
+    counts = Counter(pkg["name"] for pkg in packages)
+    locked = {
+        f"{pkg['name']}-{pkg['version']}"
+        for pkg in packages
+        if pkg.get("source") == registry and counts[pkg["name"]] == 1
+    }
+    paths = [
+        str(path)
+        for path in sorted(Path("/app/patched-crates").glob("*"))
+        if path.name in locked
+    ]
+    if paths:
+        # Maturin omits --config from the Cargo metadata call for the
+        # SBOM. Both metadata and compilation read the build config.
+        cargo_dir = build_dir / ".cargo"
+        cargo_dir.mkdir()
+        (cargo_dir / "config.toml").write_text(
+            tomlkit.dumps({"paths": paths}), encoding="utf-8"
+        )
+
+
 @dataclass(frozen=True)
 class _CargoPackage:
     version: str
     readme: Path
+    lockfile: Path
 
 
 @dataclass
@@ -36,8 +65,17 @@ class RustBuilder:
     ) -> RustBuilder:
         return cls(plan=plan, tool=tool, package_name=package_name)
 
+    def _environment(self) -> dict[str, str]:
+        env = os.environ | self.tool.tool.env
+        # rustup reads the checkout's rust-toolchain.toml even for cargo
+        # metadata. Default to the image's pin so discovery and compilation
+        # both start with a provisioned compiler.
+        if self.plan.rust_toolchain:
+            env.setdefault("RUSTUP_TOOLCHAIN", self.plan.rust_toolchain)
+        return env
+
     def build(self, src_dir: Path, build_dir: Path) -> None:
-        self._prepare(src_dir, build_dir)
+        lockfile = self._prepare(src_dir, build_dir)
 
         command = [self.plan.maturin_bin, "build", "--release", "--zig"]
         if self.tool.tool.no_default_features:
@@ -46,26 +84,83 @@ class RustBuilder:
             command.extend(["--features", ",".join(self.tool.tool.features)])
         command.extend(["--out", self.plan.output_dir])
 
-        # Remap the temporary checkout to /src so paths in debug info and
-        # file!() are reproducible across builds.
-        remap = tomlkit.string(f"--remap-path-prefix={src_dir.resolve()}=/src")
+        # Select backports by the versions in Cargo.lock. Enforce that same
+        # lockfile so Cargo can't resolve a different version during the build.
+        if lockfile.is_file():
+            command.append("--locked")
+            _configure_backports(lockfile, build_dir)
+
+        checkout = src_dir.resolve()
+        env = self._environment()
+        # file!() in a source generated under OUT_DIR can embed the absolute
+        # target path. Maturin runs in build_dir, so relative targets start there.
+        # rustc uses the last matching prefix, so checkout paths keep /src.
+        remaps = tomlkit.array()
+        if target_dir := env.get("CARGO_TARGET_DIR"):
+            target_path = build_dir / target_dir
+            remaps.append(f"--remap-path-prefix={target_path}=/target")
+        else:
+            target_path = lockfile.parent / "target"
+        remaps.append(f"--remap-path-prefix={checkout}=/src")
 
         # Cargo combines cfg(all()) flags with the target triple's flags.
         # Both take precedence over build.rustflags.
         # TODO(#142): Use trim-paths once we upgrade to Rust 1.101.
         # Stabilization: https://github.com/rust-lang/cargo/pull/17488
         command.extend(
-            ["--config", f"target.'cfg(all())'.rustflags=[{remap.as_string()}]"]
+            ["--config", f"target.'cfg(all())'.rustflags={remaps.as_string()}"]
         )
 
         if self.plan.dry_run and self.tool.tool.env:
             logger.info("[dry-run] environment overrides: %r", self.tool.tool.env)
 
+        # Cargo and the linker wrappers need the same physical target root.
+        env["CARGO_TARGET_DIR"] = str(target_path)
+        # Native dependencies compile outside rustc. Remap __FILE__ and
+        # debug filenames for checked-in and generated sources in Clang.
+        maps = [
+            f"-ffile-prefix-map={checkout}=/src",
+            f"-ffile-prefix-map={target_path}=/target",
+        ]
         for target in self.plan.targets:
             target_command = [*command, "--target", target]
+            target_env = env.copy()
+            overrides = env.get("CCC_OVERRIDE_OPTIONS", "#")
             if target.endswith("-windows-msvc"):
+                # cargo-xwin forwards CL_FLAGS to cc via CFLAGS and CXXFLAGS.
+                # Ask cc to honor quoting when a prefix contains spaces.
+                target_env["CC_SHELL_ESCAPED_FLAGS"] = "1"
+                native = shlex.join(f"/clang:{flag}" for flag in maps)
+                cl_flags = env.get("CL_FLAGS", "")
+                # The command line contains the original paths in each map.
+                target_env["CL_FLAGS"] = (
+                    f"{cl_flags} {native} /clang:-gno-codeview-command-line"
+                )
+                # Clear CodeView's S_OBJNAME for clang and clang-cl. Each ^
+                # prepends one argument, so -Xclang precedes -object-file-name=.
+                # Switch to CC_REPRODUCIBLE_CODEVIEW=1 once the affected tools
+                # lock cc >= 1.13.0 (rust-lang/cc-rs#2136 and #2137).
+                overrides += " ^-object-file-name= ^-Xclang"
+                target_env["ASTRAL_LINK_CHECKOUT"] = str(checkout)
                 # Derive the PE timestamp from the binary's contents.
                 target_command.extend(["--", "-C", "link-arg=/Brepro"])
+                target_command.extend(["-C", "linker=astral-dev-toolchain-link"])
+            else:
+                # Clang splits CCC_OVERRIDE_OPTIONS on spaces.
+                overrides += "".join(f" +{flag}" for flag in maps if " " not in flag)
+                if target.endswith("-linux-gnu"):
+                    # Zig compiles glibc and libunwind in a temporary directory.
+                    # https://github.com/ziglang/zig/issues/9361
+                    overrides += " +-fdebug-compilation-dir=."
+                elif target.endswith("-apple-darwin"):
+                    # LLD supports -oso_prefix for debug maps. Zig's linker
+                    # rejects it (https://github.com/ziglang/zig/issues/18145).
+                    if wrapper := env.get("RUSTC_WRAPPER"):
+                        target_env["ASTRAL_RUSTC_WRAPPER"] = wrapper
+                    target_env["RUSTC_WRAPPER"] = "astral-dev-toolchain-macos-rustc"
+                    target_command.extend(["--", "-C", "linker=rust-lld"])
+            target_env["CCC_OVERRIDE_OPTIONS"] = overrides
+
             if self.plan.dry_run:
                 logger.info(
                     "[dry-run] would have run: '%s' in '%s'",
@@ -73,21 +168,6 @@ class RustBuilder:
                     build_dir,
                 )
             else:
-                target_env = os.environ | self.tool.tool.env
-
-                # Record '.' as the compilation directory to keep the temporary
-                # build path out of the debug info for glibc and libunwind.
-                # See https://github.com/ziglang/zig/issues/9361 for the broader
-                # request for relative debug paths in Zig.
-                if target.endswith("-linux-gnu"):
-                    # Rust and linker flags don't reach Zig's Clang invocations.
-                    # In CCC_OVERRIDE_OPTIONS, '+' appends the flag and '#'
-                    # silences Clang's override log.
-                    # See https://github.com/llvm/llvm-project/pull/142396
-                    overrides = target_env.get("CCC_OVERRIDE_OPTIONS", "#")
-                    target_env["CCC_OVERRIDE_OPTIONS"] = (
-                        f"{overrides} +-fdebug-compilation-dir=."
-                    )
                 subprocess.run(
                     target_command,
                     check=True,
@@ -95,7 +175,7 @@ class RustBuilder:
                     env=target_env,
                 )
 
-    def _prepare(self, src_dir: Path, build_dir: Path) -> None:
+    def _prepare(self, src_dir: Path, build_dir: Path) -> Path:
         if not self.tool.tool.cargo_config:
             # Cargo has no option to disable configuration discovered in a source
             # tree, and higher-priority configuration cannot clear array values.
@@ -140,6 +220,7 @@ class RustBuilder:
         (build_dir / "pyproject.toml").write_text(
             tomlkit.dumps(pyproject), encoding="utf-8"
         )
+        return package.lockfile
 
     def _manifest_metadata(self, src_dir: Path, manifest: Path) -> _CargoPackage:
         result = subprocess.run(
@@ -154,7 +235,7 @@ class RustBuilder:
             ],
             check=True,
             cwd=src_dir,
-            env=os.environ | self.tool.tool.env,
+            env=self._environment(),
             stdout=subprocess.PIPE,
             text=True,
         )
@@ -175,5 +256,9 @@ class RustBuilder:
                     )
                 if not readme_path.is_file():
                     raise ValueError(f"package README does not exist: {readme_path}")
-                return _CargoPackage(version=package["version"], readme=readme_path)
+                return _CargoPackage(
+                    version=package["version"],
+                    readme=readme_path,
+                    lockfile=Path(metadata["workspace_root"]) / "Cargo.lock",
+                )
         raise ValueError(f"no package found for manifest: {manifest}")

@@ -148,6 +148,36 @@ RUN cargo --version \
     && cmake --version \
     && command -v llvm-mt
 
+# Backport https://github.com/CycloneDX/cyclonedx-rust-cargo/pull/899
+# until Maturin ships relative SBOM component references.
+FROM ${BOOTSTRAP_IMAGE} AS maturin
+WORKDIR /tmp/maturin
+ADD --checksum=sha256:a43a8ce22bc9ae6a9bfefae5fc0701f4f23ecf4b5238203cd52617d766cc9648 https://static.crates.io/crates/maturin/maturin-1.16.0.crate maturin.crate
+ADD --checksum=sha256:5d162f67705f0f5038759d73bf546a083bf30e8677c2e944b416bca48d9d69a8 https://static.crates.io/crates/cargo-cyclonedx/cargo-cyclonedx-0.5.9.crate cyclone.crate
+COPY image/patches/cargo-cyclonedx.patch .
+RUN tar xzf maturin.crate && tar xzf cyclone.crate \
+    && patch -d cargo-cyclonedx-0.5.9 -p2 < cargo-cyclonedx.patch \
+    && cd maturin-1.16.0 \
+    && cargo build --locked --release --bin maturin \
+        --config 'paths=["/tmp/maturin/cargo-cyclonedx-0.5.9"]' \
+    && cp target/release/maturin /tmp/maturin-bin
+
+FROM ${BOOTSTRAP_IMAGE} AS patched-crates
+WORKDIR /tmp/crates
+RUN mkdir /opt/patched-crates
+
+# https://github.com/briansmith/ring/pull/2888
+COPY image/patches/ring.patch .
+ADD --checksum=sha256:a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7 https://static.crates.io/crates/ring/ring-0.17.14.crate ring-0.17.14.crate
+RUN tar xzf ring-0.17.14.crate -C /opt/patched-crates \
+    && patch -d /opt/patched-crates/ring-0.17.14 -p1 < ring.patch
+
+# https://github.com/alexcrichton/openssl-src-rs/pull/297
+COPY image/patches/openssl-src.patch .
+ADD --checksum=sha256:46eb8fb9fb3b61ce1c0f8a026c4c1a0714d3a9e138e7fbde78753ce2babc3846 https://static.crates.io/crates/openssl-src/openssl-src-300.6.1+3.6.3.crate openssl-src-300.6.1+3.6.3.crate
+RUN tar xzf openssl-src-300.6.1+3.6.3.crate -C /opt/patched-crates \
+    && patch -d /opt/patched-crates/openssl-src-300.6.1+3.6.3 -p1 < openssl-src.patch
+
 FROM ${BOOTSTRAP_IMAGE} AS zygote
 
 ARG TARGETARCH
@@ -171,6 +201,13 @@ RUN --mount=type=cache,id=astral-uv-${TARGETARCH},target=/app/.cache/uv,sharing=
         --no-editable
 
 ENV PATH="${HOME}/zygote-workspace/.venv/bin:${PATH}"
+
+COPY --from=patched-crates /opt/patched-crates /app/patched-crates
+COPY --from=maturin /tmp/maturin-bin ${HOME}/zygote-workspace/.venv/bin/maturin
+
+# Native build scripts find llvm-lib on PATH. Put the wrapper first so it
+# can give /usr/bin/llvm-lib relative member names for Windows archives.
+RUN ln -s astral-dev-toolchain-lib .venv/bin/llvm-lib
 
 RUN maturin --version \
     && python-zig version \

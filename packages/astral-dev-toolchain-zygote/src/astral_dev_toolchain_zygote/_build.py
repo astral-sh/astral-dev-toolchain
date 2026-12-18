@@ -51,7 +51,9 @@ class Builder:
             [
                 self.plan.git_bin,
                 "clone",
-                "--branch",
+                "--revision"
+                if self.tool.source.tag.startswith("refs/")
+                else "--branch",
                 self.tool.source.tag,
                 "--depth",
                 "1",

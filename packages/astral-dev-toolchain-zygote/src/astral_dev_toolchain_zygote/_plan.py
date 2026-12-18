@@ -31,6 +31,7 @@ class Plan:
     dry_run: bool
     selected_tools: set[str]
     targets: tuple[str, ...]
+    rust_toolchain: str | None = None
 
     @classmethod
     def load(cls, args: argparse.Namespace, config: ImageConfig) -> Plan:
@@ -59,5 +60,6 @@ class Plan:
             output_dir=args.output_dir,
             selected_tools=set(args.select),
             targets=targets,
+            rust_toolchain=config.rust_toolchain,
             dry_run=args.dry_run,
         )
