@@ -1,6 +1,6 @@
-"""Check out tool sources and dispatch to the appropriate build backend."""
+"""Copy tool sources and dispatch to the appropriate build backend."""
 
-import subprocess
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,9 +31,10 @@ class Builder:
             # |- src/ (git clone contents)
             src_dir = Path(tempdir) / "src"
             build_dir = Path(tempdir) / "builder"
-            src_dir.mkdir()
             build_dir.mkdir()
-            self._checkout(src_dir)
+            # Builds can modify the checkout, including its Cargo configuration.
+            source = self.plan.toolchain_dir / self.tool.source.commit / "src"
+            shutil.copytree(source, src_dir, symlinks=True)
 
             package_name = self.tool.python_package_name
             match self.tool.tool:
@@ -45,33 +46,3 @@ class Builder:
                         self.plan, self.tool, package_name
                     )
                     rust_builder.build(src_dir, build_dir)
-
-    def _checkout(self, src_dir: Path) -> None:
-        subprocess.run(
-            [
-                self.plan.git_bin,
-                "clone",
-                "--branch",
-                self.tool.source.tag,
-                "--depth",
-                "1",
-                self.tool.tool.repo,
-                ".",
-            ],
-            check=True,
-            cwd=src_dir,
-        )
-        result = subprocess.run(
-            [self.plan.git_bin, "rev-parse", "HEAD"],
-            check=True,
-            cwd=src_dir,
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        actual_commit = result.stdout.strip()
-        expected_commit = self.tool.source.commit
-        if actual_commit != expected_commit:
-            raise ValueError(
-                f"source commit mismatch for {self.tool.tool.name}: "
-                f"expected {expected_commit}, got {actual_commit}"
-            )
