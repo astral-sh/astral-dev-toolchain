@@ -6,8 +6,9 @@ name = "cargo-vet"
 repo = "https://github.com/mozilla/cargo-vet"
 
 [[source]]
-tag = "v0.10.2"
-commit = "28f617ea97392d527799649db588a6dbb695da8d"
+tag = "v0.10.4"
+commit = "a9bde85910409be3d2d61e6f6ff6ba7a521f0412"
+first-seen = 2026-11-24T06:33:41.766253Z
 
 [ci]
 # ring 0.16.20 does not support Windows ARM64. cargo-vet's upgrade to ring 0.17
