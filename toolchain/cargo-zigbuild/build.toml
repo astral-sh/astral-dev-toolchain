@@ -14,3 +14,8 @@ tag = "v0.25.0"
 commit = "7d2558f9411923b611f5b8531d8605cb865a538e"
 first-seen = 2026-12-13T06:36:54.922880Z
 
+[[source]]
+tag = "v0.25.1"
+commit = "24f340317f53a2f4b3faab871749b46cee760315"
+first-seen = 2026-12-19T06:28:47.662986Z
+
