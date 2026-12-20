@@ -9,3 +9,8 @@ repo = "https://github.com/casey/just"
 commit = "2638e9c0941edb1f409da7426fa7842887656973"
 first-seen = 2026-10-15T06:46:38.741365Z
 tag = "1.59.0"
+[[source]]
+tag = "1.60.0"
+commit = "debd90f78f42da6b74bfd405435ed4c9fe5d84dd"
+first-seen = 2026-12-20T06:30:12.296632Z
+
